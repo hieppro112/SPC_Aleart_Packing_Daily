@@ -1,0 +1,62 @@
+[
+  {
+    "Lot": "CP025994044966",
+    "AUFNR": "520006808912",
+    "PHCD": "P0003983",
+    "PHTX": "PJXB4-60-0",
+    "PSTX": "PJXB",
+    "UPDDT": "2026-11-28 06:30:00",
+    "RequestD": "2026-11-26",
+    "TtlSacaleGr": 12450.0,
+    "TrangThai": "Đã cân",
+    "Weighed": true
+  },
+  {
+    "Lot": "CP025994044977",
+    "AUFNR": "520006808913",
+    "PHCD": "P0003983",
+    "PHTX": "PJXB4-60-1",
+    "PSTX": "PJXB",
+    "UPDDT": "2026-11-28 06:05:00",
+    "RequestD": "2026-11-26",
+    "TtlSacaleGr": 8200.0,
+    "TrangThai": "Đã cân",
+    "Weighed": true
+  },
+  {
+    "Lot": "CP025994044977",
+    "AUFNR": "520006808914",
+    "PHCD": "P0003983",
+    "PHTX": "PJXB4-60-2",
+    "PSTX": "PJXB",
+    "UPDDT": null,
+    "RequestD": "2026-11-26",
+    "TtlSacaleGr": null,
+    "TrangThai": "Chưa cân",
+    "Weighed": false
+  },
+  {
+    "Lot": "CP025994055120",
+    "AUFNR": "520006809001",
+    "PHCD": "P0003983",
+    "PHTX": "MSTH5-10",
+    "PSTX": "PJXB",
+    "UPDDT": "2026-11-27 21:00:00",
+    "RequestD": "2026-11-26",
+    "TtlSacaleGr": 150750.0,
+    "TrangThai": "Đã cân",
+    "Weighed": true
+  },
+  {
+    "Lot": "CP025994061345",
+    "AUFNR": "520006809102",
+    "PHCD": "P0003983",
+    "PHTX": "MSTH5-12",
+    "PSTX": "PJXB",
+    "UPDDT": null,
+    "RequestD": "2026-11-26",
+    "TtlSacaleGr": null,
+    "TrangThai": "Chưa cân",
+    "Weighed": false
+  }
+]

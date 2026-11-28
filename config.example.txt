@@ -1,0 +1,4 @@
+excel:\192.168.122.2\Soft F2\Application\test_auto_read
+json:\192.168.122.2\Soft F2\Application\test_auto_read
+run_time:07:00
+ssd_offset:0
