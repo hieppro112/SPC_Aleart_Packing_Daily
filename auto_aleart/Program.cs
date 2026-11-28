@@ -1,135 +1,171 @@
 ﻿using auto_aleart.Export;
 using auto_aleart.Model;
 using auto_aleart.SQL;
-using ClosedXML;
-using DocumentFormat.OpenXml.Bibliography;
-using DocumentFormat.OpenXml.Spreadsheet;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 
 namespace auto_aleart
 {
+    /// <summary>
+    /// Báo cáo số cân từng PO của các lot giao trong ngày cho Packing: mỗi ngày đến giờ chạy (mặc định 07:00) truy vấn SQL, ghi Excel + JSON (Power Automate / Make đọc).
+    ///
+    /// Cách chạy:
+    ///   auto_aleart.exe                 chạy liên tục, mỗi ngày một lần lúc 07:00 (đổi bằng run_time: trong config.txt)
+    ///   auto_aleart.exe --once          chạy một lần cho ngày giao hôm nay rồi thoát (dùng cho Task Scheduler / thử tay)
+    ///   auto_aleart.exe --once --date=20261121   chạy một lần cho ngày giao chỉ định
+    ///   auto_aleart.exe --demo --out=D:\thu     ghi file từ dữ liệu mẫu (không cần SQL) để thử xuất Excel/JSON
+    ///   --force                         ghi lại dù hôm nay đã có file
+    /// </summary>
     class Program
     {
-        private static List<data> Ldata = new List<data>();
-        Excel_UP excel = new Excel_UP();
-        SQL_data sql = new SQL_data();
-        //private static DateTime date = DateTime.Now.AddDays(-1);
-        private static DateTime date = new DateTime(DateTime.Now.Year,DateTime.Now.Month,1);
+        private static readonly TimeSpan DefaultRunTime = new TimeSpan(7, 0, 0);
+        private const int RetryMinutes = 5;
 
-        static void Main(string[] args)
+        private class Options
         {
-            var oldColor = Console.ForegroundColor;
-            Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine("CHƯƠNG TRÌNH ALEART CHO PACKING 7H SÁNG HÀNG NGÀY !!!");
-            Console.ForegroundColor = oldColor;
+            public bool Once;
+            public bool Demo;
+            public bool Force;
+            public DateTime? Date;
+            public string OutDir;
+        }
 
-            Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} - Bắt đầu chương trình");
+        static int Main(string[] args)
+        {
+            try { Console.OutputEncoding = Encoding.UTF8; } catch { }
+
+            var opt = ParseArgs(args);
+            Log.Info("CHƯƠNG TRÌNH ALEART CHO PACKING - xuất báo cáo cân lot (Excel + JSON)");
+
             try
             {
-                runtime(date);
+                if (opt.Once || opt.Demo)
+                {
+                    DateTime ssd = ReportDate(DateTime.Now, opt);
+                    bool ok = RunReport(ssd, opt);
+                    return ok ? 0 : 1;
+                }
+
+                RunForever(opt);
+                return 0;
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} - LỖI CHUNG: {ex}");
+                Log.Error("LỖI CHUNG", ex);
+                return 1;
             }
-
-            // Giữ console mở nếu chạy thủ công
-            Console.WriteLine("Nhấn Enter để thoát...");
-            Console.ReadLine();
         }
 
-        private static void runtime(DateTime dateFile)
+        private static Options ParseArgs(string[] args)
         {
-            
-            DateTime nextRun = new DateTime(
-                  DateTime.Now.Year,
-                  DateTime.Now.Month,
-                  DateTime.Now.Day,
-                  7, 30, 0
-                  );
+            var opt = new Options();
+            foreach (var a in args)
+            {
+                if (a.Equals("--once", StringComparison.OrdinalIgnoreCase)) opt.Once = true;
+                else if (a.Equals("--demo", StringComparison.OrdinalIgnoreCase)) opt.Demo = true;
+                else if (a.Equals("--force", StringComparison.OrdinalIgnoreCase)) opt.Force = true;
+                else if (a.StartsWith("--date=", StringComparison.OrdinalIgnoreCase))
+                {
+                    DateTime d;
+                    if (DateTime.TryParseExact(a.Substring(7), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d))
+                        opt.Date = d.Date;
+                    else
+                        Log.Warn("Bỏ qua --date không hợp lệ (cần yyyyMMdd): " + a);
+                }
+                else if (a.StartsWith("--out=", StringComparison.OrdinalIgnoreCase)) opt.OutDir = a.Substring(6).Trim('"');
+            }
+
+            return opt;
+        }
+
+        /// <summary>Ngày giao cần báo cáo: --date nếu có, không thì hôm nay + ssd_offset (mặc định 0).</summary>
+        private static DateTime ReportDate(DateTime now, Options opt)
+        {
+            if (opt.Date.HasValue)
+                return opt.Date.Value;
+
+            int offset = 0;
+            int.TryParse(HelperFile.GetServoPortFromConfig("ssd_offset"), out offset);
+            return now.Date.AddDays(offset);
+        }
+
+        private static TimeSpan ReadRunTime()
+        {
+            TimeSpan t;
+            string cfg = HelperFile.GetServoPortFromConfig("run_time");
+            if (!string.IsNullOrWhiteSpace(cfg) && TimeSpan.TryParse(cfg, CultureInfo.InvariantCulture, out t) && t >= TimeSpan.Zero && t < TimeSpan.FromDays(1))
+                return t;
+
+            return DefaultRunTime;
+        }
+
+        private static void RunForever(Options opt)
+        {
+            TimeSpan runTime = ReadRunTime();
+            Log.Info($"Chạy mỗi ngày lúc {runTime:hh\\:mm}. Thư mục Excel: {HelperFile.ResolveFolder("excel")} | JSON: {HelperFile.ResolveFolder("json")}");
+
+            DateTime lastIdleLog = DateTime.MinValue;
 
             while (true)
             {
-                DateTime now = DateTime.Now;
-                DateTime dateNew = DateTime.Now;
-                
-                if (dateNew >= nextRun)
-                {
-                    try
-                    {
-                        string flagFile = $@"{HelperFile.GetServoPortFromConfig("json")}Report-{dateNew.ToString("yyyy - MM - dd")}";
-
-                        Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} - Kiểm tra file: {flagFile}");
-
-                        if (!File.Exists(flagFile))
-                        {
-                            Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} - Chạy báo cáo cho ngày {dateNew:yyyy-MM-dd}");
-                            runReport(dateNew);
-                        }
-                        else
-                        {
-                            Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} - File đã tồn tại: {flagFile}");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} - LỖI khi kiểm tra/ghi file: {ex}");
-                    }
-
-                    nextRun = nextRun.AddDays(1);
-                }
-
-                Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm} Next run 7:30 AM everyday, next in: " + (nextRun - now).ToString());
-
-                // Cho phép điều chỉnh thời gian sleep qua biến môi trường DEBUG_SLEEP_SECONDS khi debug
-                int sleepSeconds =  3600; // mặc định 1 giờ
-                string env = Environment.GetEnvironmentVariable("DEBUG_SLEEP_SECONDS");
-                if (!string.IsNullOrEmpty(env) && int.TryParse(env, out int s))
-                {
-                    sleepSeconds = s;
-                    Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} - Chạy trong mode debug, sleep {sleepSeconds}s");
-                }
-
                 try
                 {
-                    Thread.Sleep(sleepSeconds * 1000);
+                    DateTime now = DateTime.Now;
+                    DateTime ssd = ReportDate(now, opt);
+
+                    if (now.TimeOfDay >= runTime && (opt.Force || !File.Exists(Excel_UP.JsonPath(ssd, opt.OutDir))))
+                    {
+                        if (!RunReport(ssd, opt))
+                        {
+                            Log.Warn($"Chưa xuất được báo cáo ngày giao {ssd:yyyy-MM-dd}, thử lại sau {RetryMinutes} phút");
+                            Thread.Sleep(TimeSpan.FromMinutes(RetryMinutes));
+                            continue;
+                        }
+
+                        opt.Force = false;   // --force chỉ áp dụng cho một lần chạy
+                    }
+                    else if ((now - lastIdleLog).TotalMinutes >= 60)
+                    {
+                        lastIdleLog = now;
+                        DateTime next = now.Date.Add(runTime);
+                        if (next <= now) next = next.AddDays(1);
+                        Log.Info($"Đang chờ. Lần chạy tiếp theo: {next:yyyy-MM-dd HH:mm} (còn {next - now:hh\\:mm\\:ss})");
+                    }
                 }
-                catch (ThreadInterruptedException)
+                catch (Exception ex)
                 {
-                    Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} - Sleep bị gián đoạn");
+                    Log.Error("Lỗi trong vòng lặp, thử lại sau 1 phút", ex);
+                    Thread.Sleep(TimeSpan.FromMinutes(1));
+                    continue;
                 }
+
+                Thread.Sleep(TimeSpan.FromSeconds(30));
             }
         }
 
-        private static void runReport(DateTime timmer)
+        /// <summary>Truy vấn dữ liệu rồi ghi Excel + JSON; trả về true khi cả hai file đã được ghi.</summary>
+        private static bool RunReport(DateTime ssd, Options opt)
         {
             try
             {
-                Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} - Bắt đầu truy vấn dữ liệu từ SQL");
-                Ldata = SQL_data.GetdataErr(timmer);
-                Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} - Số lượng item: {Ldata.Count}");
+                Log.Info($"Bắt đầu báo cáo ngày giao {ssd:yyyy-MM-dd}{(opt.Demo ? " (DỮ LIỆU MẪU)" : "")}");
+                List<data> list = opt.Demo ? SQL_data.GetDemo(ssd) : SQL_data.GetdataErr(ssd);
 
-                if (Ldata.Count > 0)
-                {
-                    try
-                    {
-                        Excel_UP.Export_excel(timmer, Ldata);
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} - LỖI khi xuất Excel: {ex}");
-                    }
-                }
+                int done = list.Count(x => x.Weighed);
+                Log.Info($"Số PO: {list.Count} | đã cân: {done} | chưa cân: {list.Count - done}");
+
+                Excel_UP.Export(ssd, list, opt.OutDir);
+                return true;
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} - LỖI khi lấy dữ liệu: {ex}");
+                Log.Error("LỖI khi tạo báo cáo", ex);
+                return false;
             }
         }
     }
