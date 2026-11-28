@@ -6,20 +6,33 @@ using System.Threading.Tasks;
 
 namespace auto_aleart.Model
 {
+    /// <summary>
+    /// Một dòng báo cáo: một PO của lot giao trong ngày. Thứ tự thuộc tính = thứ tự cột trong Excel và JSON:
+    /// Lot, AUFNR, PHCD, PHTX, PSTX, UPDDT, RequestD, TtlSacaleGr, TrangThai (rồi Weighed chỉ có trong JSON).
+    /// </summary>
     public class data
     {
-        public string CusID { get; set; }
-        public string TRANSPORT { get; set; }
-        public string PoNo { get; set; }
-        public string Div { get; set; }
-        public string FERTH { get; set; }
-        public string SSD { get; set; }
-        public string RODENK { get; set; }
-        public int SumQty { get; set; }
-        public double SumNW { get; set; }
-        public double CaseKG { get; set; }
-        public int TtlPO { get; set; }
-        public int TtlPoRec { get; set; }
-        public double TtlKg { get; set; }
+        /// <summary>Lot (PoNo trong packing list) mà PO thuộc về.</summary>
+        public string Lot { get; set; }
+
+        public string AUFNR { get; set; }
+        public string PHCD { get; set; }
+        public string PHTX { get; set; }
+        public string PSTX { get; set; }
+
+        /// <summary>Thời điểm cân gần nhất; null nếu chưa cân.</summary>
+        public DateTime? UPDDT { get; set; }
+
+        /// <summary>Cột RequestD từ bảng QC_KAOshakaData_BK07 (theo OrderNo = AUFNR).</summary>
+        public string RequestD { get; set; }
+
+        /// <summary>Số cân mới nhất của PO (cột TtlSacaleGr trong PackingScaleHistory); null nếu PO chưa cân.</summary>
+        public double? TtlSacaleGr { get; set; }
+
+        /// <summary>"Đã cân" hoặc "Chưa cân" — để Power Automate / Make lọc cảnh báo.</summary>
+        public string TrangThai { get; set; }
+
+        /// <summary>true khi PO đã có số cân.</summary>
+        public bool Weighed { get; set; }
     }
 }
