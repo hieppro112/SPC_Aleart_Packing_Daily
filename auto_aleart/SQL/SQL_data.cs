@@ -14,50 +14,55 @@ namespace auto_aleart.SQL
     {
         public static string connectionString { get; } = "Data Source=192.168.122.2;Initial Catalog=MANUFASPCPD;User ID=kvh_write;Password=kvh_wr0te@";
 
-        // Query lấy số cân (TtlSacaleGr) theo từng PO của các lot giao trong ngày (@SSD, định dạng yyyyMMdd) + RequestD từ bảng QC.
-        // Thứ tự cột kết quả: Lot, AUFNR, PHCD, PHTX, PSTX, UPDDT, RequestD, TtlSacaleGr, TrangThai.
+        // Query lấy số cân (TtlWeightGr) theo từng PO của các lot giao trong ngày (@SSD, định dạng yyyyMMdd) + RequestD từ bảng QC.
+        // Thứ tự cột kết quả: Lot, AUFNR, PHCD, PHTX, PSTX, UPDDT, RequestD, TtlWeightGr, TrangThai.
+        // Query MỚI: lọc theo ngày NHẬN (RequestD trong QC_KAOshakaData_BK07 = @NgayNhan, kiểu date), không còn lọc theo ngày giao (SSD).
+        // Thứ tự cột kết quả giữ nguyên: Lot, AUFNR, PHCD, PHTX, PSTX, UPDDT, RequestD, TtlWeightGr, TrangThai.
         public static string query_getData_err { get; } = @"
-WITH Packing AS (            -- các lot giao trong ngày
-    SELECT DISTINCT pk.PoNo, pk.SSD
-    FROM F2Database.dbo.F2_PackingList_Main pk
-    WHERE pk.SSD = @SSD
+WITH Received AS (           -- các PO có RequestD (đã nhận) đúng ngày cần xem
+    SELECT k.OrderNo AS AUFNR, MAX(k.RequestD) AS RequestD
+    FROM F2Database.dbo.QC_KAOshakaData_BK07 k
+    WHERE CAST(k.RequestD AS date) = @NgayNhan
+    GROUP BY k.OrderNo
 ),
-PoLot AS (                   -- mỗi PO còn hiệu lực kèm lot của nó
+PoLot AS (                   -- mỗi PO còn hiệu lực kèm lot của nó (chỉ xét các PO đã nhận)
     SELECT DISTINCT
-        hed.AUFNR, hed.PHCD, hed.PHTX, hed.PSTX, dtl.EDATU,
+        hed.AUFNR, hed.PHCD, hed.PHTX, hed.PSTX,
         CASE WHEN dtl.RRONYU1 IN ('KJS','KJK','KJS_TK','ERC','WRC','CRC','FJS')
                   AND SUBSTRING(dtl.ZGLOBAL_CODE, 7, 1) = '-'
              THEN SUBSTRING(dtl.ZGLOBAL_CODE, 8, LEN(dtl.ZGLOBAL_CODE))
              ELSE dtl.ZGLOBAL_CODE END AS Lot
     FROM MANUFASPCPD.dbo.MANUFA_F_PD_DT_REQ_HED hed
-    JOIN MANUFASPCPD.dbo.MANUFA_F_PD_DT_ORDER_DTL dtl ON hed.KDAUF = dtl.VBELN
-    JOIN MANUFASPCPD.dbo.MANUFA_F_PD_DT_ASSIST ast    ON hed.AUFNR = ast.AUFNR
+    JOIN Received r                                    ON r.AUFNR = hed.AUFNR
+    JOIN MANUFASPCPD.dbo.MANUFA_F_PD_DT_ORDER_DTL dtl  ON hed.KDAUF = dtl.VBELN
+    JOIN MANUFASPCPD.dbo.MANUFA_F_PD_DT_ASSIST ast     ON hed.AUFNR = ast.AUFNR
     WHERE ast.CANCEL_STS = '0'
       AND dtl.RODENK LIKE '1%'
       AND NOT EXISTS (SELECT 1 FROM MANUFASPCPD.dbo.MANUFA_F_PD_DT_REQ_CMT cmt
                       WHERE cmt.AUFNR = hed.AUFNR AND cmt.PRT_ADDCMT2 LIKE '%cancel%')
 ),
 LastWei AS (                 -- mỗi PO lấy dòng cân mới nhất
-    SELECT AUFNR, TtlSacaleGr, UPDDT,
+    SELECT AUFNR, TtlWeightGr, UPDDT,
            ROW_NUMBER() OVER (PARTITION BY AUFNR ORDER BY Id DESC) AS rn
     FROM KVH.dbo.PackingScaleHistory
 )
-SELECT p.PoNo AS Lot, pl.AUFNR, pl.PHCD, pl.PHTX, pl.PSTX,
+SELECT pl.Lot, pl.AUFNR, pl.PHCD, pl.PHTX, pl.PSTX,
+       pk.FERTH,                                                  -- thêm cột FERTH lấy từ F2_PackingList_Main
        w.UPDDT,
-       ka.RequestD, w.TtlSacaleGr,
+       r.RequestD, w.TtlWeightGr,
        CASE WHEN w.AUFNR IS NULL THEN N'Chưa cân' ELSE N'Đã cân' END AS TrangThai
-FROM Packing p
-JOIN PoLot pl        ON pl.Lot = p.PoNo AND pl.EDATU = p.SSD
+FROM PoLot pl
+JOIN Received r      ON r.AUFNR = pl.AUFNR
 LEFT JOIN LastWei w  ON w.AUFNR = pl.AUFNR AND w.rn = 1
-OUTER APPLY (
-    SELECT TOP (1) k.RequestD
-    FROM F2Database.dbo.QC_KAOshakaData_BK07 k
-    WHERE k.OrderNo = pl.AUFNR
-    ORDER BY k.RequestD DESC
-) ka
-WHERE LTRIM(pl.PHCD) NOT LIKE 'H%'     -- bỏ PO có PHCD bắt đầu bằng H
-  AND ka.RequestD IS NOT NULL          -- bỏ PO không có RequestD
-ORDER BY p.PoNo, pl.AUFNR;";
+OUTER APPLY (                                                     -- lấy FERTH của lot trong packing list
+    SELECT TOP (1) p.FERTH                                        -- TOP (1) để 1 lot có nhiều dòng packing cũng không bị nhân dòng
+    FROM F2Database.dbo.F2_PackingList_Main p
+    WHERE p.PoNo = pl.Lot                                         -- nối theo Lot = PoNo (như query cũ)
+    ORDER BY p.No DESC                                            -- lấy dòng mới nhất (No lớn nhất)
+) pk
+WHERE LTRIM(pl.PHCD) NOT LIKE 'H%'          -- bỏ PO có PHCD bắt đầu bằng H
+ORDER BY pl.Lot, pl.AUFNR;";
+
 
         /// <summary>Chuỗi kết nối: ưu tiên dòng "connection:" trong config.txt, không có thì dùng chuỗi mặc định ở trên.</summary>
         public static string ResolveConnectionString()
@@ -78,13 +83,15 @@ ORDER BY p.PoNo, pl.AUFNR;";
                 using (var cmd = new SqlCommand(query_getData_err, conn))
                 {
                     cmd.CommandTimeout = 180;
-                    cmd.Parameters.Add("@SSD", SqlDbType.VarChar, 8).Value = ssd.ToString("yyyyMMdd");
+                    //cmd.Parameters.Add("@NgayNhan", SqlDbType.Date).Value = ssd.Date;   // query mới lọc theo ngày NHẬN (RequestD)
+                    cmd.Parameters.Add("@NgayNhan", SqlDbType.Date).Value = DateTime.Now.AddDays(-1);   // query mới lọc theo ngày NHẬN (RequestD)
 
+                     
                     using (SqlDataReader reader = cmd.ExecuteReader())
                     {
                         while (reader.Read())
                         {
-                            double? scale = ReadDouble(reader, "TtlSacaleGr");
+                            double? scale = ReadDouble(reader, "TtlWeightGr");
 
                             result.Add(new data
                             {
@@ -93,9 +100,10 @@ ORDER BY p.PoNo, pl.AUFNR;";
                                 PHCD = ReadText(reader, "PHCD"),
                                 PHTX = ReadText(reader, "PHTX"),
                                 PSTX = ReadText(reader, "PSTX"),
+                                FERTH = ReadText(reader, "FERTH"),
                                 UPDDT = ReadDate(reader, "UPDDT"),
                                 RequestD = ReadAnyAsText(reader, "RequestD"),
-                                TtlSacaleGr = scale,
+                                TtlWeightGr = scale,
                                 TrangThai = ReadText(reader, "TrangThai"),
                                 Weighed = scale.HasValue
                             });
@@ -116,7 +124,7 @@ ORDER BY p.PoNo, pl.AUFNR;";
                 Lot = lot, AUFNR = po, PHCD = "P0003983", PHTX = phtx, PSTX = "PJXB",
                 UPDDT = scale.HasValue ? d.AddHours(7).AddMinutes(-minutesAgo) : (DateTime?)null,
                 RequestD = request,
-                TtlSacaleGr = scale,
+                TtlWeightGr = scale,
                 TrangThai = scale.HasValue ? "Đã cân" : "Chưa cân",
                 Weighed = scale.HasValue
             };
