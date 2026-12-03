@@ -20,10 +20,10 @@ namespace auto_aleart.Export
     {
         private static readonly string[] Headers =
         {
-            "Lot", "AUFNR", "PHCD", "PHTX", "PSTX", "UPDDT", "RequestD", "TtlSacaleGr", "TrangThai"
+            "Lot", "AUFNR", "PHCD", "PHTX", "PSTX", "FERTH", "UPDDT", "RequestD", "TtlWeightGr", "TrangThai"
         };
 
-        private static readonly double[] Widths = { 20, 16, 14, 18, 14, 20, 20, 16, 12 };
+        private static readonly double[] Widths = { 20, 16, 14, 18, 14, 18, 20, 20, 16, 12 };
 
         /// <summary>Tên file theo ngày giao (SSD): Report-yyyy-MM-dd.xlsx / .json.</summary>
         public static string FileBaseName(DateTime ssd) { return "Report-" + ssd.ToString("yyyy-MM-dd"); }
@@ -70,10 +70,11 @@ namespace auto_aleart.Export
                     ws.Cell(row, 3).SetValue(item.PHCD ?? "");
                     ws.Cell(row, 4).SetValue(item.PHTX ?? "");
                     ws.Cell(row, 5).SetValue(item.PSTX ?? "");
-                    if (item.UPDDT.HasValue) ws.Cell(row, 6).SetValue(item.UPDDT.Value);
-                    ws.Cell(row, 7).SetValue(item.RequestD ?? "");
-                    if (item.TtlSacaleGr.HasValue) ws.Cell(row, 8).SetValue(item.TtlSacaleGr.Value);
-                    ws.Cell(row, 9).SetValue(item.TrangThai ?? "");
+                    ws.Cell(row, 6).SetValue(item.FERTH ?? "");
+                    if (item.UPDDT.HasValue) ws.Cell(row, 7).SetValue(item.UPDDT.Value);
+                    ws.Cell(row, 8).SetValue(item.RequestD ?? "");
+                    if (item.TtlWeightGr.HasValue) ws.Cell(row, 9).SetValue(item.TtlWeightGr.Value);
+                    ws.Cell(row, 10).SetValue(item.TrangThai ?? "");
 
                     if (!item.Weighed)
                         ws.Range(row, 1, row, Headers.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#FDE2E2");
@@ -93,8 +94,8 @@ namespace auto_aleart.Export
 
                 for (int c = 0; c < Widths.Length; c++)
                     ws.Column(c + 1).Width = Widths[c];
-                ws.Column(6).Style.DateFormat.Format = "yyyy-mm-dd hh:mm:ss";
-                ws.Column(8).Style.NumberFormat.Format = "#,##0.###";
+                ws.Column(7).Style.DateFormat.Format = "yyyy-mm-dd hh:mm:ss";
+                ws.Column(9).Style.NumberFormat.Format = "#,##0.###";
                 ws.SheetView.FreezeRows(1);
 
                 // Trang tóm tắt
@@ -102,7 +103,7 @@ namespace auto_aleart.Export
                 int done = list.Count(x => x.Weighed);
                 int lots = list.Select(x => x.Lot).Distinct().Count();
                 int lotsMissing = list.Where(x => !x.Weighed).Select(x => x.Lot).Distinct().Count();
-                double totalScale = list.Where(x => x.TtlSacaleGr.HasValue).Sum(x => x.TtlSacaleGr.Value);
+                double totalScale = list.Where(x => x.TtlWeightGr.HasValue).Sum(x => x.TtlWeightGr.Value);
 
                 var rows = new[]
                 {
@@ -113,7 +114,7 @@ namespace auto_aleart.Export
                     new[] { "Tổng số PO", list.Count.ToString() },
                     new[] { "PO đã cân", done.ToString() },
                     new[] { "PO chưa cân", (list.Count - done).ToString() },
-                    new[] { "Tổng TtlSacaleGr đã cân", totalScale.ToString("#,##0.###") }
+                    new[] { "Tổng TtlWeightGr đã cân", totalScale.ToString("#,##0.###") }
                 };
                 for (int r = 0; r < rows.Length; r++)
                 {
